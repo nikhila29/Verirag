@@ -32,7 +32,7 @@ from backend.schemas import (
     TextDocumentIn,
 )
 from backend.services import evaluation, generation, retrieval
-from backend.store import DocumentStore
+from backend.store import DocumentStore, build_backend
 
 
 @asynccontextmanager
@@ -40,9 +40,9 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.settings = settings
     app.state.store = DocumentStore(
-        path=settings.store_path,
         chunk_size=settings.chunk_size,
         overlap=settings.chunk_overlap,
+        backend=build_backend(settings.mongo_uri, settings.mongo_db, settings.store_path),
     )
     app.state.metrics = MetricsRegistry()
     app.state.generator = generation.get_generator(settings)
@@ -207,6 +207,7 @@ def health(
         status="ok",
         mode=generator.mode,
         model=getattr(generator, "model_label", None),
+        storage=store.storage,
         documents=len(store.documents),
         chunks=len(store.chunks),
     )

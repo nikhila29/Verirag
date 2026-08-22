@@ -32,11 +32,12 @@ A production-style **Retrieval-Augmented Generation** system that doesn't just a
    not hallucinated.
 4. **Token-level streaming over SSE** — FastAPI streams `sources → token* → done` events;
    Streamlit renders them with `st.write_stream`, so time-to-first-token stays low.
-5. **Three-tier generation fallback** — tries the Claude API (if `ANTHROPIC_API_KEY` is set),
-   then a local **open-source model via Ollama** (Llama 3, Mistral, Qwen — auto-detected,
-   free, no key), then a deterministic offline extractive composer. If a provider errors
-   at request time, the next tier takes over automatically — a query can never fail
-   because a provider is down.
+5. **Four-tier generation fallback** — tries the Claude API (if `ANTHROPIC_API_KEY` is set),
+   then **open-source models on Groq's hosted API** (if `GROQ_API_KEY` is set), then a
+   local **open-source model via Ollama** (auto-detected, free, no key), then a
+   deterministic offline extractive composer. If a provider errors at request time,
+   the next tier takes over automatically — a query can never fail because a
+   provider is down.
    The demo always runs, even fully offline.
 6. **Built-in observability** — per-stage latency (retrieval / generation / verification),
    p95 latency, faithfulness trends, and gate rates in a live dashboard.
@@ -218,7 +219,7 @@ backend/
   main.py                  # FastAPI app, pipeline orchestration, SSE endpoint
   config.py                # pydantic-settings configuration
   schemas.py               # typed request/response contracts
-  store.py                 # document store + BM25/TF-IDF index lifecycle
+  store.py                 # document store + BM25/TF-IDF indexes; JSON or MongoDB persistence
   metrics.py               # in-process observability registry
   services/
     chunking.py            # paragraph-aware chunking with overlap

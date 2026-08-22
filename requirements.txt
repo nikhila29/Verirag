@@ -7,6 +7,7 @@ rank-bm25>=0.2.2
 scikit-learn>=1.5
 numpy>=1.26
 pypdf>=4.3
+pymongo[srv]>=4.8
 anthropic>=0.40
 streamlit>=1.38
 requests>=2.32

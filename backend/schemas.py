@@ -70,5 +70,6 @@ class HealthOut(BaseModel):
     status: str
     mode: Literal["llm", "extractive"]
     model: Optional[str]
+    storage: str
     documents: int
     chunks: int

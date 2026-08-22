@@ -1,6 +1,8 @@
 """Answer generation with three interchangeable strategies, tried in order:
 
 - ClaudeGenerator     : streams a cited answer from the Claude API (Anthropic SDK).
+- GroqGenerator       : streams from open-source models (Llama 3.x) hosted on
+                        Groq's OpenAI-compatible API.
 - OllamaGenerator     : streams from a local open-source model (Llama, Mistral,
                         Qwen, ...) served by Ollama — free, private, no API key.
 - ExtractiveGenerator : fully offline fallback — ranks context sentences by
@@ -13,9 +15,12 @@ configured or errors at request time, the open-source model takes over; if
 that is unavailable too, the extractive composer answers.
 """
 import json
+import logging
 import os
 import re
 from typing import Iterator, Protocol
+
+logger = logging.getLogger("verirag.generation")
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -28,6 +33,7 @@ SYSTEM_PROMPT = """You are VeriRAG, a retrieval-grounded assistant.
 Rules:
 - Answer ONLY from the numbered context passages provided.
 - Cite passages inline with bracketed numbers, e.g. [1] or [2][3], after each claim.
+- Use plain ASCII square brackets for citations: [1] — never 【1】 or (1).
 - If the context does not contain the answer, say exactly: "The indexed documents do not contain enough information to answer this."
 - Be concise: 2-6 sentences unless the question demands more.
 - Never invent facts, numbers, names, or dates that are not in the context."""
@@ -75,6 +81,57 @@ class ClaudeGenerator:
             messages=[{"role": "user", "content": _build_user_message(question, results)}],
         ) as stream:
             yield from stream.text_stream
+
+
+class GroqGenerator:
+    """Open-source models (Llama 3.x) served by Groq's hosted API.
+
+    Uses the OpenAI-compatible chat-completions endpoint with SSE streaming.
+    Fast and free-tier friendly: https://console.groq.com
+    """
+
+    mode = "llm"
+
+    def __init__(self, api_key: str, model: str, max_tokens: int = 1024):
+        self._api_key = api_key
+        self._model = model
+        self._max_tokens = max_tokens
+        self.model_label = f"{model} (open-source via Groq)"
+
+    def stream(self, question: str, results: list[RetrievedChunk]) -> Iterator[str]:
+        import requests
+
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self._api_key}"},
+            json={
+                "model": self._model,
+                "stream": True,
+                "max_tokens": self._max_tokens,
+                "temperature": 0.2,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": _build_user_message(question, results)},
+                ],
+            },
+            stream=True,
+            timeout=(5, 120),
+        )
+        resp.raise_for_status()
+        for line in resp.iter_lines():
+            if not line:
+                continue
+            text = line.decode("utf-8")
+            if not text.startswith("data: "):
+                continue
+            data = text[len("data: "):]
+            if data == "[DONE]":
+                break
+            choices = json.loads(data).get("choices") or []
+            if choices:
+                piece = choices[0].get("delta", {}).get("content")
+                if piece:
+                    yield piece
 
 
 class OllamaGenerator:
@@ -229,9 +286,13 @@ class FallbackGenerator:
                         self._active = gen
                     yield token
                 return
-            except Exception:
+            except Exception as exc:
                 if i == len(self._chain) - 1:
                     raise
+                logger.warning(
+                    "generator %s failed (%s) — falling back to next tier",
+                    getattr(gen, "model_label", gen.mode), exc,
+                )
                 if emitted:
                     # Provider died mid-answer; let the next one restart cleanly.
                     yield "\n\n*(provider interrupted — retrying with fallback)*\n\n"
@@ -259,12 +320,22 @@ def _resolve_ollama_model(base_url: str, preferred: str) -> str | None:
 def get_generator(settings) -> Generator:
     """Build the generation fallback chain from what is actually available.
 
-    Priority: hosted LLM API (if key set) -> local open-source model via
-    Ollama (if the server is running) -> offline extractive composer.
+    Priority: Claude API (if key set) -> Groq hosted open-source models (if
+    key set) -> local open-source model via Ollama (if the server is
+    running) -> offline extractive composer.
     """
     chain: list = []
     if os.environ.get("ANTHROPIC_API_KEY"):
         chain.append(ClaudeGenerator(model=settings.model, max_tokens=settings.max_answer_tokens))
+    groq_key = os.environ.get("GROQ_API_KEY")
+    if groq_key:
+        chain.append(
+            GroqGenerator(
+                api_key=groq_key,
+                model=settings.groq_model,
+                max_tokens=settings.max_answer_tokens,
+            )
+        )
     if settings.ollama_enabled:
         resolved = _resolve_ollama_model(settings.ollama_base_url, settings.ollama_model)
         if resolved:

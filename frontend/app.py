@@ -105,7 +105,11 @@ with st.sidebar:
             f"🤖 LLM mode · {health['model']}" if health["mode"] == "llm"
             else "📄 Extractive mode (no LLM available — offline)"
         )
-        st.info(f"{mode_label}\n\n{health['documents']} docs · {health['chunks']} chunks indexed")
+        st.info(
+            f"{mode_label}\n\n"
+            f"🗄️ Storage: {health.get('storage', 'json-file')}\n\n"
+            f"{health['documents']} docs · {health['chunks']} chunks indexed"
+        )
 
         st.subheader("Add documents")
         uploaded = st.file_uploader(

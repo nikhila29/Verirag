@@ -49,6 +49,9 @@ Question
                   tried in order (automatic fallback chain):
                   · Hosted LLM API (if an API key is set) → streamed
                     token by token
+                  · Open-source models on Groq's hosted API (if a
+                    GROQ_API_KEY is set) → e.g. gpt-oss-120b, fast
+                    and free-tier friendly
                   · Open-source model via Ollama (if a local Ollama
                     server is running) → Llama 3 / Mistral / Qwen,
                     free and private, no key needed
@@ -125,8 +128,9 @@ The `DocumentStore` class owns all data:
 
 - Splits every uploaded document into **chunks** (via `chunking.py`) and keeps them in memory.
 - Builds **two search indexes** over the chunks: a BM25 index (keyword search) and a TF-IDF matrix (similarity search). Both are rebuilt whenever a document is added or deleted.
-- **Persists** everything to `data/store.json`, so documents survive a server restart.
+- **Persists** documents and chunks through a pluggable backend: **MongoDB** (local or Atlas) when `VERIRAG_MONGO_URI` is set, otherwise a JSON file at `data/store.json`. Either way, documents survive a server restart. If Mongo is configured but unreachable, it logs a warning and falls back to the file so the app still boots.
 - Uses a **thread lock** so concurrent requests can't corrupt the indexes mid-rebuild.
+- Note: the search **indexes always stay in memory** — the database stores the raw text, not the vectors. Rebuilding indexes from stored chunks at startup takes milliseconds at this scale.
 
 Interview point: this class is the single seam for scaling. At demo scale, rebuilding indexes takes milliseconds. For millions of chunks you would reimplement this same interface against a real vector database (Qdrant, pgvector, Pinecone) — nothing else in the codebase would change.
 
@@ -160,6 +164,7 @@ Also defines `retrieval_confidence()` — the best cosine similarity across retr
 Three answer-writing strategies behind **one shared interface** (`stream()` yielding text pieces), chained as automatic fallbacks:
 
 - **Hosted LLM generator** — when an API key is configured, sends the retrieved passages plus strict rules ("answer ONLY from the passages, cite with [n], say you don't know if the context lacks the answer") to an external language-model API and streams the response.
+- **Groq generator** — when a `GROQ_API_KEY` is set, the same prompt goes to an open-source model (e.g. `openai/gpt-oss-120b`) hosted on Groq's very fast, free-tier-friendly API.
 - **Open-source generator (Ollama)** — if a local [Ollama](https://ollama.com) server is running, the same prompt goes to an open-source model (Llama 3, Mistral, Qwen, ...) running on your own machine. Free, private, no key. The backend auto-detects the server at startup and even picks whichever model you have pulled.
 - **Extractive generator** — the last-resort tier: ranks every sentence in the retrieved chunks by similarity to the question, picks the top ones, keeps them in document order, deduplicates near-copies caused by chunk overlap, strips markdown headings, and attaches citations. Fully offline and deterministic — it can never fail.
 

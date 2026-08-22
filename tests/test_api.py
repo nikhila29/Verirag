@@ -18,7 +18,9 @@ SAMPLE_TEXT = (
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("VERIRAG_STORE_PATH", str(tmp_path / "store.json"))
     monkeypatch.setenv("VERIRAG_OLLAMA_ENABLED", "0")  # deterministic extractive mode
+    monkeypatch.setenv("VERIRAG_MONGO_URI", "")  # tests never touch a real DB
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     from backend.config import get_settings
 
     get_settings.cache_clear()
